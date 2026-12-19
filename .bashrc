@@ -120,3 +120,6 @@ if [ "$os" == "Arch" ]; then
   # discord has fractional scaling issues
   alias discord='discord --enable-features=WaylandWindowDecorations --ozone-platform-hint=auto'
 fi
+
+[[ "$TERM" == "xterm-kitty" ]] && alias ssh="kitten ssh"
+
