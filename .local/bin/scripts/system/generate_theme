@@ -5,10 +5,9 @@ set -Eeuo pipefail
 # Configuration
 # --------------------------------------------------
 
+# maybe I should read these in from somewhere else
 wallpaperPaths="$HOME/Pictures/wallpapers"
 themePaths="$HOME/.config/wal/colorschemes/dark"
-
-walJson="$HOME/.cache/wal/colors.json"
 
 # Percentage of original brightness to retain for secondary_dim.
 DIM_PERCENT=75
@@ -24,22 +23,27 @@ for cmd in wal rofi imv hyprpicker notify-send jq md5sum; do
     fi
 done
 
-mkdir -p "$themePaths"
+[[ -d "$wallpaperPaths" ]] || {
+    notify-send "No Wallpaper directory!" "Create '$wallpaperPaths' or change path";
+    exit 1;
+}
 
 # --------------------------------------------------
-# Cleanup
+# Temporary directory and cleanup
+# Catches on exits
 # --------------------------------------------------
 
 viewer_pid=""
-tmp_file=""
+work_dir=""
 
 cleanup() {
     if [[ -n "$viewer_pid" ]]; then
         kill "$viewer_pid" 2>/dev/null || true
+        wait "$viewer_pid" 2>/dev/null || true
     fi
 
-    if [[ -n "$tmp_file" && -f "$tmp_file" ]]; then
-        rm -f -- "$tmp_file"
+    if [[ -n "$work_dir" && -d "$work_dir" ]]; then
+        rm -rf -- "$work_dir"
     fi
 }
 
@@ -89,24 +93,33 @@ theme_name="${names[$index]}"
 theme_file="$themePaths/$theme_name.json"
 
 # --------------------------------------------------
+# Create one temporary working directory
+# --------------------------------------------------
+
+work_dir=$(mktemp -d /tmp/wal-theme.XXXXXX)
+walJson="$work_dir/colors.json"
+
+# --------------------------------------------------
 # Generate base theme using wal
 # --------------------------------------------------
 
-notify-send "Generating color palette" "Wallpaper: $wallpaper"
+# Generate everything inside the temporary cache.
+# Do NOT apply the incomplete theme.
+PYWAL_CACHE_DIR="$work_dir" wal \
+    -a 90 \
+    -i "$wallpaper" \
+    --cols16 lighten \
+    --backend wal \
+    -s -e -n
 
-# Temporarily move the templates so things don't break
-# mv ~/.config/wal/templates/* ~/.config/wal/templates.bak/
-
-# Generate theme with wal
-# Lighten so I can still read text
-wal -a 90 -i "$wallpaper" --cols16 lighten --backend wal
-
-if [[ ! -f "$walJson" ]] || ! jq -e '.special and .colors' "$walJson" >/dev/null; then
-    notify-send "Theme generator" "Invalid wal colors.json."
+if [[ ! -s "$walJson" ]] ||
+   ! jq -e '
+       (.special | type == "object") and
+       (.colors | type == "object")
+   ' "$walJson" >/dev/null; then
+    notify-send "Theme generator" "Invalid wal colors.json. How did this happen? Must've been a breaking update???"
     exit 1
 fi
-
-notify-send "Theme generator" "Generated main pallete! Displaying for picking now"
 
 # --------------------------------------------------
 # Display wallpaper
@@ -125,9 +138,9 @@ pick_color() {
     local name="$1"
     local color
 
-    notify-send -t 2000 \
-        "Theme generator" \
-        "Pick the $name color. Click the desired pixel."
+    notify-send -t 1000 \
+        "Pick $name color" \
+        "Click the desired pixel."
 
     # Let the notification disappear before opening the picker.
     sleep 2
@@ -144,17 +157,13 @@ pick_color() {
 }
 
 # Pick primary.
-if primary=$(pick_color "primary"); then
-    notify-send "Theme generator" "Primary: $primary"
-else
+if ! primary=$(pick_color "primary"); then
     notify-send "Theme generator" "Primary color selection cancelled."
     exit 1
 fi
 
 # Pick secondary.
-if secondary=$(pick_color "secondary"); then
-    notify-send "Theme generator" "Secondary: $secondary"
-else
+if ! secondary=$(pick_color "secondary"); then
     notify-send "Theme generator" "Secondary color selection cancelled."
     exit 1
 fi
@@ -187,10 +196,10 @@ checksum=$(md5sum -- "$wallpaper")
 checksum="${checksum%% *}"
 
 # --------------------------------------------------
-# Create theme JSON
+# Create completed theme JSON
 # --------------------------------------------------
 
-tmp_file=$(mktemp "$themePaths/.theme.XXXXXX")
+completed_theme="$work_dir/$theme_name.json"
 
 jq \
     --arg wallpaper "$wallpaper" \
@@ -201,21 +210,46 @@ jq \
     '
     .wallpaper = $wallpaper
     | .checksum = $checksum
+    | .special = (.special // {})
     | .special.primary = $primary
     | .special.secondary = $secondary
     | .special.secondary_dim = $secondary_dim
     ' \
-    "$walJson" > "$tmp_file"
+    "$walJson" > "$completed_theme"
 
-mv -- "$tmp_file" "$theme_file"
-tmp_file=""
+# Validate the completed JSON.
+if ! jq -e '
+    (.special.primary | type == "string") and
+    (.special.secondary | type == "string") and
+    (.special.secondary_dim | type == "string") and
+    (.colors | type == "object")
+' "$completed_theme" >/dev/null; then
+    notify-send "Theme generator" "Failed to create valid theme JSON."
+    exit 1
+fi
+
+# Don't overwrite an existing theme.
+if [[ -e "$theme_file" ]]; then
+    notify-send "Theme generator" "Theme already exists!"
+    exit 1
+fi
+
+# Install the completed theme.
+mv -- "$completed_theme" "$theme_file"
 
 # --------------------------------------------------
-# Done!
+# Apply completed theme
 # --------------------------------------------------
 
-notify-send \
-    "Theme created!" \
-    "$theme_name.json\nPrimary: $primary\nSecondary: $secondary\nDim: $secondary_dim"
+notify-send "Theme generator" "Applying completed theme..."
 
-# echo "Created theme: $theme_file"
+# IMPORTANT:
+# No PYWAL_CACHE_DIR assignment here!
+# We want wal to use its normal ~/.cache/wal directory.
+if ! wal --theme "$theme_file" -o postWalLoad; then
+    notify-send \
+        "Theme generator" \
+        "Theme saved, but failed to apply!"
+    exit 1
+fi
+

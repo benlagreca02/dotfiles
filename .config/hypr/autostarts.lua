@@ -6,9 +6,9 @@
 
 
 hl.on("hyprland.start", function () 
-    -- I'd like to change htis at some point, but load current theme
+    -- I'd like to change this at some point, but load current theme
     hl.exec_cmd("hyprpaper")
-    hl.exec_cmd("wal -f $(cat ~/.local/currtheme)")
+    hl.exec_cmd("wal -f '$(cat ~/.local/currtheme)' -o postWalLoad")
     hl.exec_cmd("waybar-autoreload")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("dunst")
