@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# --------------------------------------------------
+# Configuration
+# --------------------------------------------------
+
+wallpaperPaths="$HOME/Pictures/wallpapers"
+themePaths="$HOME/.config/wal/colorschemes/dark"
+
+walJson="$HOME/.cache/wal/colors.json"
+
+# Percentage of original brightness to retain for secondary_dim.
+DIM_PERCENT=75
+
+# --------------------------------------------------
+# Dependencies
+# --------------------------------------------------
+
+for cmd in wal rofi imv hyprpicker notify-send jq md5sum; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "Missing dependency: $cmd" >&2
+        exit 1
+    fi
+done
+
+mkdir -p "$themePaths"
+
+# --------------------------------------------------
+# Cleanup
+# --------------------------------------------------
+
+viewer_pid=""
+tmp_file=""
+
+cleanup() {
+    if [[ -n "$viewer_pid" ]]; then
+        kill "$viewer_pid" 2>/dev/null || true
+    fi
+
+    if [[ -n "$tmp_file" && -f "$tmp_file" ]]; then
+        rm -f -- "$tmp_file"
+    fi
+}
+
+trap cleanup EXIT
+
+# --------------------------------------------------
+# Find wallpapers without themes
+# --------------------------------------------------
+
+shopt -s nullglob nocaseglob
+
+wallpapers=()
+names=()
+
+for file in "$wallpaperPaths"/*.{jpg,jpeg,png,webp,avif,bmp,tif,tiff}; do
+    [[ -f "$file" ]] || continue
+
+    filename="${file##*/}"
+    name="${filename%.*}"
+
+    # Skip wallpapers that already have themes.
+    [[ -f "$themePaths/$name.json" ]] && continue
+
+    wallpapers+=("$file")
+    names+=("$name")
+done
+
+if ((${#wallpapers[@]} == 0)); then
+    notify-send "Theme generator" "No unthemed wallpapers found."
+    exit 0
+fi
+
+# --------------------------------------------------
+# Select wallpaper with Rofi
+# --------------------------------------------------
+
+index=$(
+    printf '%s\n' "${names[@]}" |
+        rofi -dmenu -i -p "Generate theme" -format i -no-custom
+) || exit 0
+
+[[ "$index" =~ ^[0-9]+$ ]] || exit 0
+(( index < ${#wallpapers[@]} )) || exit 1
+
+wallpaper="${wallpapers[$index]}"
+theme_name="${names[$index]}"
+theme_file="$themePaths/$theme_name.json"
+
+# --------------------------------------------------
+# Generate base theme using wal
+# --------------------------------------------------
+
+notify-send "Generating color palette" "Wallpaper: $wallpaper"
+
+# Temporarily move the templates so things don't break
+# mv ~/.config/wal/templates/* ~/.config/wal/templates.bak/
+
+# Generate theme with wal
+# Lighten so I can still read text
+wal -a 90 -i "$wallpaper" --cols16 lighten --backend wal
+
+if [[ ! -f "$walJson" ]] || ! jq -e '.special and .colors' "$walJson" >/dev/null; then
+    notify-send "Theme generator" "Invalid wal colors.json."
+    exit 1
+fi
+
+notify-send "Theme generator" "Generated main pallete! Displaying for picking now"
+
+# --------------------------------------------------
+# Display wallpaper
+# --------------------------------------------------
+
+imv -f "$wallpaper" >/dev/null 2>&1 &
+viewer_pid=$!
+
+sleep 0.5
+
+# --------------------------------------------------
+# Color picker
+# --------------------------------------------------
+
+pick_color() {
+    local name="$1"
+    local color
+
+    notify-send -t 2000 \
+        "Theme generator" \
+        "Pick the $name color. Click the desired pixel."
+
+    # Let the notification disappear before opening the picker.
+    sleep 2
+
+    color=$(hyprpicker -f hex) || return 1
+    color="${color^^}"
+
+    if [[ ! "$color" =~ ^#[0-9A-F]{6}$ ]]; then
+        echo "Invalid color: $color" >&2
+        return 1
+    fi
+
+    printf '%s' "$color"
+}
+
+# Pick primary.
+if primary=$(pick_color "primary"); then
+    notify-send "Theme generator" "Primary: $primary"
+else
+    notify-send "Theme generator" "Primary color selection cancelled."
+    exit 1
+fi
+
+# Pick secondary.
+if secondary=$(pick_color "secondary"); then
+    notify-send "Theme generator" "Secondary: $secondary"
+else
+    notify-send "Theme generator" "Secondary color selection cancelled."
+    exit 1
+fi
+
+# --------------------------------------------------
+# Calculate secondary_dim
+# --------------------------------------------------
+
+dim_color() {
+    local hex="${1#\#}"
+
+    local r=$((16#${hex:0:2}))
+    local g=$((16#${hex:2:2}))
+    local b=$((16#${hex:4:2}))
+
+    r=$((r * DIM_PERCENT / 100))
+    g=$((g * DIM_PERCENT / 100))
+    b=$((b * DIM_PERCENT / 100))
+
+    printf '#%02X%02X%02X' "$r" "$g" "$b"
+}
+
+secondary_dim=$(dim_color "$secondary")
+
+# --------------------------------------------------
+# Generate checksum
+# --------------------------------------------------
+
+checksum=$(md5sum -- "$wallpaper")
+checksum="${checksum%% *}"
+
+# --------------------------------------------------
+# Create theme JSON
+# --------------------------------------------------
+
+tmp_file=$(mktemp "$themePaths/.theme.XXXXXX")
+
+jq \
+    --arg wallpaper "$wallpaper" \
+    --arg checksum "$checksum" \
+    --arg primary "$primary" \
+    --arg secondary "$secondary" \
+    --arg secondary_dim "$secondary_dim" \
+    '
+    .wallpaper = $wallpaper
+    | .checksum = $checksum
+    | .special.primary = $primary
+    | .special.secondary = $secondary
+    | .special.secondary_dim = $secondary_dim
+    ' \
+    "$walJson" > "$tmp_file"
+
+mv -- "$tmp_file" "$theme_file"
+tmp_file=""
+
+# --------------------------------------------------
+# Done!
+# --------------------------------------------------
+
+notify-send \
+    "Theme created!" \
+    "$theme_name.json\nPrimary: $primary\nSecondary: $secondary\nDim: $secondary_dim"
+
+# echo "Created theme: $theme_file"

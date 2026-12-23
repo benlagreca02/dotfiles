@@ -46,6 +46,8 @@ hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("edit-config-selector"))
 
 -- T for theme changer
 hl.bind(mainMod .. " + T", hl.dsp.exec_cmd("change_theme"))
+-- Shift T for theme generator
+hl.bind(mainMod .. " + SHIFT + T", hl.dsp.exec_cmd("generate_theme"))
 
 -- F for making window float
 hl.bind(mainMod .. " + F", hl.dsp.window.float({action = "toggle"}))

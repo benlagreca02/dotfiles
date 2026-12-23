@@ -1,8 +1,5 @@
 #!/usr/bin/sh
 
-# This started pretty much fully AI generated, but I've tweaked it and
-# re-written it so much, its basically hand written
-#
 # DOES NOT SUPPORT CONFIG FILES THAT HAVE SPACES IN THEIR NAMES/PATHS
 #
 # Entries take the form 

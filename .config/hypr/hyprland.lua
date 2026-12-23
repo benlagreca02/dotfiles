@@ -9,6 +9,9 @@ hl.config({
         disable_hyprland_logo    = true, -- If true disables the random hyprland logo / anime girl background. :(
         disable_splash_rendering = false,
     },
+    input = {
+        mouse_refocus = false
+    }
 })
 
 hl.config({
@@ -125,7 +128,8 @@ function configureForTv()
     })
     hl.monitor({
         output = tv,
-        mode = "4096x2160@60.00Hz",
+        -- mode = "4096x2160@60.00Hz",
+        mode = "1920x1080@120.0Hz",
         position = "auto-up",
         scale = 1.0,
     })
